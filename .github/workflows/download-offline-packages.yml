@@ -23,29 +23,39 @@ jobs:
 
       - name: Download all npm packages (.tgz)
         run: |
-          mkdir -p offline-packages
-          cd offline-packages
-
-          # npm pack ile tam bağımlılık ağacını indir
-          npm pack $(node -e "
-            const pkg = require('../package.json');
-            const deps = {...pkg.dependencies, ...pkg.devDependencies};
+          # 1. Modül listesini root dizinindeki modules-list.json veya package.json'dan oku
+          DEPS=$(node -e "
+            const fs = require('fs');
+            let data;
+            if (fs.existsSync('modules-list.json')) {
+              data = JSON.parse(fs.readFileSync('modules-list.json', 'utf8'));
+            } else {
+              data = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            }
+            const deps = {...(data.dependencies || {}), ...(data.devDependencies || {})};
             console.log(Object.entries(deps).map(([k,v]) => \`\${k}@\${v}\`).join(' '));
           ")
 
-          # Ayrıca tüm transitive bağımlılıkların tgz arşivlerini yakalamak için npm cache oluştur
-          npm install --prefix temp_install $(node -e "
-            const pkg = require('../package.json');
-            const deps = {...pkg.dependencies, ...pkg.devDependencies};
-            console.log(Object.entries(deps).map(([k,v]) => \`\${k}@\${v}\`).join(' '));
-          ") --ignore-scripts
+          echo "Indirilecek moduller: $DEPS"
 
-          # npm cache içerisindeki tüm tgz dosyalarını topla
-          cd temp_install
-          npx make-fetch-happen --fetch-retry=2 || true
-          find node_modules -name "*.tgz" -exec cp {} ../ \; 2>/dev/null || true
+          mkdir -p offline-packages
+          cd offline-packages
+
+          # Ana paketlerin .tgz dosyalarini indir
+          npm pack $DEPS
+
+          # Gecici klasorde tam bagimlilik agacini kur ve tum alt tgz'leri topla
+          mkdir -p temp_build
+          cd temp_build
+          npm init -y
+          npm config set cache ./npm_cache
+          npm install $DEPS --ignore-scripts --prefer-online
+
+          # npm cache icinde saklanan tum .tgz paketlerini yakala
+          find ./npm_cache -name "*.tgz" -exec cp {} ../ \; 2>/dev/null || true
+
           cd ..
-          rm -rf temp_install
+          rm -rf temp_build
 
       - name: Archive packages into zip
         run: |
